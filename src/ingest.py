@@ -126,6 +126,10 @@ def main() -> None:
     # Separate output directory per scope so both versions can coexist
     out_dir = OUT_ROOT / f"arxiv_{args.scope}"
 
+    # DuckDB does not create missing parent directories, and data/ is not
+    # versioned (.gitignore), so a fresh clone has no data/processed/ yet.
+    out_dir.parent.mkdir(parents=True, exist_ok=True)
+
     # --- Ingestion, timed (useful for the README benchmarks) ----------
     start = time.time()
     duckdb.sql(build_query(args.raw, out_dir, args.scope))
