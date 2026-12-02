@@ -22,10 +22,10 @@ from pathlib import Path
 
 import numpy as np
 import pyarrow.dataset as ds
-import torch
 from sentence_transformers import SentenceTransformer
 
-MODEL_NAME = "BAAI/bge-small-en-v1.5"   # 33M parameters, 384-dim vectors
+from dataset import DEFAULT_MODEL, pick_device, run_name
+
 PROCESSED_ROOT = Path("data/processed")
 EMB_ROOT = Path("data/embeddings")
 
@@ -35,15 +35,6 @@ MAX_SEQ_LENGTH = 256
 
 # Number of documents per Parquet batch = per saved shard.
 SHARD_SIZE = 50_000
-
-
-def pick_device() -> str:
-    """Return the best available device: CUDA (Kaggle), MPS (Apple) or CPU."""
-    if torch.cuda.is_available():
-        return "cuda"
-    if torch.backends.mps.is_available():
-        return "mps"
-    return "cpu"
 
 
 def iter_batches(parquet_dir: Path):
@@ -68,6 +59,10 @@ def main() -> None:
     parser.add_argument("--scope", choices=["cs", "all"], default="cs")
     parser.add_argument("--limit", type=int, default=None,
                         help="only embed the first N documents (test mode)")
+    parser.add_argument("--model", type=str, default=DEFAULT_MODEL,
+                        help="HuggingFace id or local fine-tuned model directory")
+    parser.add_argument("--tag", type=str, default=None,
+                        help="optional run tag (e.g. 'ft') to avoid overwriting baseline")
     parser.add_argument("--batch-size", type=int, default=None,
                         help="encoding batch size (default depends on device)")
     args = parser.parse_args()
@@ -76,18 +71,17 @@ def main() -> None:
     if not parquet_dir.exists():
         raise FileNotFoundError(f"{parquet_dir} not found. Run ingest.py first.")
 
-    # Test runs go to their own directory so they never mix with a full run
-    suffix = f"_limit{args.limit}" if args.limit else ""
-    out_dir = EMB_ROOT / f"arxiv_{args.scope}{suffix}"
+    # Test / tagged runs go to their own directory so they never mix with baseline
+    out_dir = EMB_ROOT / run_name(args.scope, args.limit, args.tag)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     # --- Model ----------------------------------------------------------
     device = pick_device()
     # Smaller batches on MPS: unified memory is shared with the system
     batch_size = args.batch_size or (256 if device == "cuda" else 64)
-    print(f"Device: {device} | model: {MODEL_NAME} | batch size: {batch_size}")
+    print(f"Device: {device} | model: {args.model} | batch size: {batch_size}")
 
-    model = SentenceTransformer(MODEL_NAME, device=device)
+    model = SentenceTransformer(args.model, device=device)
     model.max_seq_length = MAX_SEQ_LENGTH
 
     # --- Encoding loop --------------------------------------------------
