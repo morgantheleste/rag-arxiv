@@ -10,10 +10,12 @@ What it does:
 Usage:
     python src/embed.py --scope cs --limit 1000   # quick test / benchmark
     python src/embed.py --scope cs                # full run
+    python src/embed.py --scope cs --model models/bge-small-arxiv-cs --tag ft
+                                                  # fine-tuned model -> separate directory
 
 Input : data/processed/arxiv_<scope>/year=<YYYY>/*.parquet
-Output: data/embeddings/arxiv_<scope>/shard_XXXXX.npy      (vectors, float16)
-        data/embeddings/arxiv_<scope>/shard_XXXXX_ids.npy  (arXiv ids)
+Output: data/embeddings/arxiv_<scope>[_limitN][_<tag>]/shard_XXXXX.npy      (float16)
+        data/embeddings/arxiv_<scope>[_limitN][_<tag>]/shard_XXXXX_ids.npy  (arXiv ids)
 """
 
 import argparse
@@ -22,10 +24,10 @@ from pathlib import Path
 
 import numpy as np
 import pyarrow.dataset as ds
+import torch
 from sentence_transformers import SentenceTransformer
 
-from dataset import DEFAULT_MODEL, pick_device, run_name
-
+MODEL_NAME = "BAAI/bge-small-en-v1.5"   # 33M parameters, 384-dim vectors
 PROCESSED_ROOT = Path("data/processed")
 EMB_ROOT = Path("data/embeddings")
 
@@ -35,6 +37,15 @@ MAX_SEQ_LENGTH = 256
 
 # Number of documents per Parquet batch = per saved shard.
 SHARD_SIZE = 50_000
+
+
+def pick_device() -> str:
+    """Return the best available device: CUDA (Kaggle), MPS (Apple) or CPU."""
+    if torch.cuda.is_available():
+        return "cuda"
+    if torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
 
 
 def iter_batches(parquet_dir: Path):
@@ -59,20 +70,23 @@ def main() -> None:
     parser.add_argument("--scope", choices=["cs", "all"], default="cs")
     parser.add_argument("--limit", type=int, default=None,
                         help="only embed the first N documents (test mode)")
-    parser.add_argument("--model", type=str, default=DEFAULT_MODEL,
-                        help="HuggingFace id or local fine-tuned model directory")
-    parser.add_argument("--tag", type=str, default=None,
-                        help="optional run tag (e.g. 'ft') to avoid overwriting baseline")
     parser.add_argument("--batch-size", type=int, default=None,
                         help="encoding batch size (default depends on device)")
+    parser.add_argument("--model", type=str, default=MODEL_NAME,
+                        help="model name or local path (e.g. a fine-tuned checkpoint)")
+    parser.add_argument("--tag", type=str, default="",
+                        help="suffix of the output directory (e.g. 'ft'), so that "
+                             "several models can coexist")
     args = parser.parse_args()
 
     parquet_dir = PROCESSED_ROOT / f"arxiv_{args.scope}"
     if not parquet_dir.exists():
         raise FileNotFoundError(f"{parquet_dir} not found. Run ingest.py first.")
 
-    # Test / tagged runs go to their own directory so they never mix with baseline
-    out_dir = EMB_ROOT / run_name(args.scope, args.limit, args.tag)
+    # Test runs go to their own directory so they never mix with a full run
+    suffix = f"_limit{args.limit}" if args.limit else ""
+    tag_suffix = f"_{args.tag}" if args.tag else ""
+    out_dir = EMB_ROOT / f"arxiv_{args.scope}{suffix}{tag_suffix}"
     out_dir.mkdir(parents=True, exist_ok=True)
 
     # --- Model ----------------------------------------------------------

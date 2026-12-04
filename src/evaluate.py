@@ -20,6 +20,8 @@ Usage:
     python src/evaluate.py --scope cs                       # generated questions
     python src/evaluate.py --scope cs --titles              # quick sanity check
     python src/evaluate.py --scope cs --modes dense hybrid
+    # fine-tuned model (embeddings and indexes built with --tag ft):
+    python src/evaluate.py --scope cs --tag ft --model models/bge-small-arxiv-cs
 
 Note: with --titles the query is the article title, which is also part of the
 indexed text. Results are then over-optimistic; use them only as a sanity check.
@@ -33,7 +35,7 @@ import time
 
 import numpy as np
 
-from dataset import DEFAULT_MODEL, fetch_documents, is_test, sample_test_ids
+from dataset import fetch_documents, is_test, sample_test_ids
 
 EVAL_ROOT = Path("data/eval")
 KS = (1, 5, 10)
@@ -120,10 +122,6 @@ def main() -> None:
     parser.add_argument("--scope", choices=["cs", "all"], default="cs")
     parser.add_argument("--limit", type=int, default=None,
                         help="evaluate the index built with --limit N")
-    parser.add_argument("--tag", type=str, default=None,
-                        help="optional index tag (e.g. 'ft' for fine-tuned model)")
-    parser.add_argument("--model", type=str, default=DEFAULT_MODEL,
-                        help="embedding model used for query encoding")
     parser.add_argument("--queries", type=str, default=None,
                         help="JSONL file of {id, query} (default: data/eval/...)")
     parser.add_argument("--titles", action="store_true",
@@ -132,17 +130,21 @@ def main() -> None:
     parser.add_argument("--modes", nargs="+", default=["lexical", "dense", "hybrid"],
                         choices=["lexical", "dense", "hybrid"])
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--tag", type=str, default=None,
+                        help="variant of the embeddings/indexes, e.g. 'ft'")
+    parser.add_argument("--model", type=str, default=None,
+                        help="model used to encode queries (default: the base BGE model)")
     args = parser.parse_args()
 
     # Imported here so that `--help` and unit tests do not load FAISS/torch
-    from index import HybridSearcher
+    from index import MODEL_NAME, HybridSearcher
 
-    searcher = HybridSearcher(args.scope, args.limit,
-                              model_name=args.model, tag=args.tag)
+    model_name = args.model or MODEL_NAME
+    searcher = HybridSearcher(args.scope, args.limit, model_name, args.tag)
     queries = load_queries(args, searcher.ids.tolist())
     if not queries:
         raise SystemExit("No usable query: check the queries file and the index.")
-    print(f"{len(queries)} queries | model: {args.model} | modes: {', '.join(args.modes)}")
+    print(f"{len(queries)} queries | modes: {', '.join(args.modes)} | model: {model_name}")
 
     # Warm-up so that model loading does not distort the first latencies
     for _, q in queries[:3]:
@@ -153,17 +155,13 @@ def main() -> None:
 
     # Save the results for the README and for later comparisons
     EVAL_ROOT.mkdir(parents=True, exist_ok=True)
-    parts = [args.scope]
-    if args.tag:
-        parts.append(args.tag)
-    parts.append("titles" if args.titles else "questions")
-    if args.limit:
-        parts.append(f"limit{args.limit}")
-    out_path = EVAL_ROOT / f"results_{'_'.join(parts)}.json"
+    tag = ("titles" if args.titles else "questions") + \
+        (f"_limit{args.limit}" if args.limit else "") + (f"_{args.tag}" if args.tag else "")
+    out_path = EVAL_ROOT / f"results_{args.scope}_{tag}.json"
     with out_path.open("w") as f:
-        json.dump({"scope": args.scope, "model": args.model, "tag": args.tag,
-                   "queries": len(queries),
+        json.dump({"scope": args.scope, "queries": len(queries),
                    "query_source": "titles" if args.titles else "generated questions",
+                   "model": model_name,
                    "results": results}, f, indent=2)
     print(f"\nSaved to {out_path}")
 

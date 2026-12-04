@@ -11,6 +11,9 @@ Usage:
     python src/index.py --scope cs --limit 100000 --build   # subset test run
     python src/index.py --scope cs --query "transformer attention mechanism"
     python src/index.py --scope cs --query "graph neural networks" --mode dense
+    # fine-tuned model (embeddings computed with embed.py --tag ft):
+    python src/index.py --scope cs --tag ft --build
+    python src/index.py --scope cs --tag ft --model models/bge-small-arxiv-cs --query "..."
 
 Inputs : data/embeddings/arxiv_<scope>/shard_XXXXX(.npy | _ids.npy)
          data/processed/arxiv_<scope>/year=<YYYY>/*.parquet
@@ -23,18 +26,24 @@ from pathlib import Path
 
 import bm25s
 import duckdb
+import faiss
 import numpy as np
 import pyarrow as pa
-# Import SentenceTransformer (torch) before faiss on macOS so PyTorch's
-# OpenMP runtime initializes first and avoids a libomp segfault during encode().
 from sentence_transformers import SentenceTransformer
-import faiss
 
-from dataset import BGE_QUERY_PREFIX, DEFAULT_MODEL, run_name
+MODEL_NAME = "BAAI/bge-small-en-v1.5"
+# BGE models expect this prefix on the QUERY side only (not on documents).
+BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 
 PROCESSED_ROOT = Path("data/processed")
 EMB_ROOT = Path("data/embeddings")
 INDEX_ROOT = Path("data/indexes")
+
+
+def run_name(scope: str, limit: int | None = None, tag: str | None = None) -> str:
+    """Directory name shared by embeddings and indexes (must match embed.py)."""
+    return (f"arxiv_{scope}" + (f"_limit{limit}" if limit else "")
+            + (f"_{tag}" if tag else ""))
 
 
 def build_indexes(scope: str, limit: int | None = None, tag: str | None = None) -> None:
@@ -137,7 +146,7 @@ class HybridSearcher:
     """
 
     def __init__(self, scope: str, limit: int | None = None,
-                 model_name: str = DEFAULT_MODEL, tag: str | None = None):
+                 model_name: str = MODEL_NAME, tag: str | None = None):
         index_dir = INDEX_ROOT / run_name(scope, limit, tag)
         corpus_dir = PROCESSED_ROOT / f"arxiv_{scope}"
         self.parquet_glob = f"{corpus_dir}/**/*.parquet"
@@ -216,9 +225,9 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=None,
                         help="use the subset embedded with embed.py --limit N")
     parser.add_argument("--tag", type=str, default=None,
-                        help="optional run tag matching embed.py --tag (e.g. 'ft')")
-    parser.add_argument("--model", type=str, default=DEFAULT_MODEL,
-                        help="embedding model for query encoding")
+                        help="variant name, e.g. 'ft' for a fine-tuned model")
+    parser.add_argument("--model", type=str, default=MODEL_NAME,
+                        help="model used to encode queries (must match the embeddings)")
     parser.add_argument("--build", action="store_true", help="build the indexes")
     parser.add_argument("--query", type=str, default=None, help="run a search")
     parser.add_argument("--mode", choices=["dense", "lexical", "hybrid"],
@@ -228,8 +237,7 @@ def main() -> None:
     if args.build:
         build_indexes(args.scope, args.limit, args.tag)
     if args.query:
-        searcher = HybridSearcher(args.scope, args.limit,
-                                  model_name=args.model, tag=args.tag)
+        searcher = HybridSearcher(args.scope, args.limit, args.model, args.tag)
         for i, hit in enumerate(searcher.search(args.query, mode=args.mode), start=1):
             print(f"\n[{i}] ({hit['year']} | {hit['category']} | "
                   f"score={hit['score']}) {hit['title']}")

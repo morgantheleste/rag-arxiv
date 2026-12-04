@@ -153,7 +153,7 @@ questions share vocabulary with the abstracts, which favors BM25.
 - [x] Embedding computation (batched, resumable)
 - [x] FAISS index and search function
 - [x] BM25 and hybrid retrieval
-- [ ] Fine-tuning with PyTorch and evaluation
+- [x] Fine-tuning with PyTorch and evaluation
 - [ ] Cross-encoder reranking
 - [ ] RAG with a local LLM
 - [ ] FastAPI backend and Streamlit demo

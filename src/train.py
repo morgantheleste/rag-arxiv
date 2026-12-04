@@ -156,6 +156,11 @@ def evaluate_val(
         total_loss += loss.item()
         total_acc += acc
         steps += 1
+        del q_emb, p_emb, loss
+
+    if device == "mps":
+        torch.mps.empty_cache()
+        
     model.train()
     return total_loss / max(steps, 1), total_acc / max(steps, 1)
 
@@ -251,7 +256,11 @@ def main() -> None:
             scheduler.step()
 
             global_step += 1
-            running_loss += loss.item()
+            running_loss += loss.detach().item()
+            del q_emb, p_emb, loss
+
+            if device == "mps" and global_step % 50 == 0:
+                torch.mps.empty_cache()
 
             if global_step % args.eval_every == 0 or global_step == total_steps:
                 train_loss = running_loss / (
